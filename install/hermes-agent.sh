@@ -618,6 +618,26 @@ read_back_auth() {
   return 0
 }
 
+# Rückfrage auf dem ECHTEN Terminal (/dev/tty), NICHT auf stdin: beim
+# Einzeiler `bash -c "$(wget ...)"` im PVE-Webterminal liefert stdin sofort
+# EOF (Live-Fund 2026-12-10, CT-Erstellung lief gar nicht erst los).
+# Kein Timeout – Ctrl+C bricht ab. Rückgabe: 0 = ja, 1 = nein, 2 = keine Eingabe.
+ask_yes_no() {
+  local prompt="$1" ans="" src=""
+  if ( : </dev/tty ) 2>/dev/null; then
+    src=/dev/tty
+  elif [ -t 0 ]; then
+    src=/dev/stdin
+  else
+    return 2
+  fi
+  IFS= read -r -p "$prompt" ans < "$src" || return 2
+  case "$ans" in
+    j|J|ja|JA|Ja|y|Y|yes|YES|Yes) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 generate_passwords() {
   if [ -z "$CT_PASSWORD" ]; then
     CT_PASSWORD="$(openssl rand -hex 12 2>/dev/null || true)"
@@ -767,11 +787,13 @@ do_install() {
   info "CT $CTID · ${CT_HOSTNAME} · ${CT_CORES} vCPU · ${CT_RAM} MB · ${CT_DISK} GB"
   info "Storage: $CT_STORAGE · Template: $CT_TEMPLATE · Webapp-Port: $PORT (Benutzer: $WEB_USER)"
   if ! $ASSUME_YES; then
-    local ans=""
-    if ! read -r -t 60 -p "So installieren? [j/N] " ans; then
-      die "Keine Bestätigung erhalten (nicht-interaktiv?) – nichts installiert.\n  Erzwingen:  ${ONE_LINER} --yes"
+    local arc=0
+    ask_yes_no "So installieren? [j/N] " || arc=$?
+    if [ "$arc" -eq 2 ]; then
+      die "Keine Bestätigung erhalten (kein Terminal?) – nichts installiert.\n  Erzwingen:  ${ONE_LINER} --yes"
+    elif [ "$arc" -ne 0 ]; then
+      die "Abgebrochen."
     fi
-    [[ "$ans" =~ ^[jJyY]$ ]] || die "Abgebrochen."
   fi
 
   # Explizite ID bereits belegt?
@@ -887,11 +909,11 @@ do_uninstall() {
   warn "Container $ct_id ($CT_HOSTNAME) wird GESTOPPT und GELÖSCHT."
   warn "Darin: komplette Hermes-Daten (Sessions, Memory, Skills, Keys, .env)!"
   if ! $ASSUME_YES; then
-    local ans=""
-    if ! read -r -t 60 -p "Wirklich löschen? (ja/NEIN): " ans; then
-      die "Keine Bestätigung erhalten (nicht-interaktiv?) – nichts gelöscht.\n  Erzwingen:  ${ONE_LINER} --uninstall --id $ct_id --yes"
-    fi
-    if [ "$ans" != "ja" ]; then
+    local arc=0
+    ask_yes_no "Wirklich löschen? (ja/NEIN): " || arc=$?
+    if [ "$arc" -eq 2 ]; then
+      die "Keine Bestätigung erhalten (kein Terminal?) – nichts gelöscht.\n  Erzwingen:  ${ONE_LINER} --uninstall --id $ct_id --yes"
+    elif [ "$arc" -ne 0 ]; then
       info "Abgebrochen – nichts gelöscht."
       return 0
     fi

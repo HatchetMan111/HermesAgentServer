@@ -398,7 +398,9 @@ bash "$INSTALLER" "\$@"
 WRAPPER
   chmod +x "$wrapper"
   set +e
-  unshare -rm "$wrapper" "$@" > "$OUT" 2>&1 < /dev/null
+  # setsid: kein Controlling-TTY -> Rückfragen (ask_yes_no via /dev/tty) fallen
+  # deterministisch auf "keine Eingabe" statt am echten Terminal zu hängen.
+  setsid -w unshare -rm "$wrapper" "$@" > "$OUT" 2>&1 < /dev/null
   local rc=$?
   set -e
   echo "$rc" > "$WORK/rc"
@@ -602,7 +604,7 @@ bash -c "\$(cat "$INSTALLER")" -- --status
 WRAPPER
 chmod +x "$WORK/run-oneliner.sh"
 set +e
-unshare -rm "$WORK/run-oneliner.sh" > "$OUT" 2>&1 < /dev/null
+setsid -w unshare -rm "$WORK/run-oneliner.sh" > "$OUT" 2>&1 < /dev/null
 orc=$?
 set -e
 check "Einzeiler --status Exit 0" test "$orc" = "0"
@@ -616,6 +618,16 @@ export MOCK_NEXTID=301
 run_installer --yes --storage doesnotexist
 check "Exit != 0" test "$(rc_of)" != "0"
 check_grep "Storage-Diagnose" "nicht aktiv/gelistet"
+
+# -----------------------------------------------------------------------------
+title "Case 18: Install ohne --yes und ohne Terminal (Live-Fund 2026-12-10)"
+reset_state
+export MOCK_NEXTID=301
+run_installer
+check "Exit != 0" test "$(rc_of)" != "0"
+check_grep "Keine-Bestätigung-Hinweis" "Keine Bestätigung erhalten (kein Terminal?)"
+check_grep "--yes-Hinweis" "--yes"
+check "kein CT erstellt" test ! -s "$CT_DB"
 
 # -----------------------------------------------------------------------------
 printf '\n\033[1mErgebnis: %d PASS, %d FAIL\033[0m\n' "$pass" "$fail"
